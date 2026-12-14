@@ -22,7 +22,6 @@ dependencies = [
     "httpx",
     "loguru",
     "numpy",
-    "orjson",
     "packaging",
     "pyarrow",
     "msgspec>=0.20.0",

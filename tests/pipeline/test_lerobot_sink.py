@@ -619,6 +619,13 @@ def test_write_lerobot_launch_local_runs_stage1_then_stage2(tmp_path: Path) -> N
     assert (out_root / "meta" / "tasks.parquet").exists()
 
 
+def test_lerobot_reduce_rejects_invalid_info_json(tmp_path: Path) -> None:
+    (tmp_path / "info.json").write_bytes(b'{"fps": NaN}')
+    reducer = LeRobotMetaReduceSink(str(tmp_path))
+    with pytest.raises(ValueError, match="invalid stage-1 info"):
+        reducer._read_info_json("info.json")
+
+
 def test_write_lerobot_accepts_generic_robotics_rows(tmp_path: Path) -> None:
     out_root = tmp_path / "generic-robotics"
     rows = [
@@ -626,7 +633,7 @@ def test_write_lerobot_accepts_generic_robotics_rows(tmp_path: Path) -> None:
             episode_id="demo-pick",
             task="pick",
             fps=10,
-            robot_type="mockbot",
+            robot_type="møckbot",
             frame_table=Tabular.from_rows(
                 [
                     DictRow(
@@ -650,7 +657,7 @@ def test_write_lerobot_accepts_generic_robotics_rows(tmp_path: Path) -> None:
             episode_id="demo-place",
             task="place",
             fps=10,
-            robot_type="mockbot",
+            robot_type="møckbot",
             frame_table=Tabular.from_rows(
                 [
                     DictRow(
@@ -698,6 +705,14 @@ def test_write_lerobot_accepts_generic_robotics_rows(tmp_path: Path) -> None:
         runtime_lifecycle=cast(RuntimeLifecycle, _FinalizedWorkersRuntime(finalized)),
     ):
         reducer.write_block([DictRow({"task_rank": 0}, shard_id="reduce")])
+
+    info_text = (out_root / "meta" / "info.json").read_text(encoding="utf-8")
+    stats_text = (out_root / "meta" / "stats.json").read_text(encoding="utf-8")
+    assert '"robot_type": "møckbot"' in info_text
+    for text in (info_text, stats_text):
+        assert text.startswith('{\n  "')
+        keys = list(json.loads(text))
+        assert keys == sorted(keys)
 
     tasks = pq.read_table(out_root / "meta" / "tasks.parquet")
     assert sorted(tasks.column("task").to_pylist()) == ["pick", "place"]

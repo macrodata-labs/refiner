@@ -4,7 +4,7 @@ import io
 from collections.abc import Iterator, Mapping
 from typing import Any
 
-import orjson
+import msgspec
 import pyarrow as pa
 import pyarrow.json as pa_json
 from fsspec import AbstractFileSystem
@@ -96,7 +96,11 @@ class JsonReader(BaseReader):
                         ),
                     )
                 except pa.ArrowInvalid as e:
-                    value = orjson.loads(data)
+                    try:
+                        value = msgspec.json.decode(data)
+                    except msgspec.DecodeError as decode_error:
+                        # msgspec 0.20's DecodeError is not a ValueError.
+                        raise ValueError(str(decode_error)) from decode_error
                     if isinstance(value, dict):
                         table = pa.Table.from_pylist([value])
                     elif isinstance(value, list):

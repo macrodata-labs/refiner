@@ -4,8 +4,8 @@ import concurrent.futures
 from collections.abc import Mapping
 from dataclasses import replace
 
+import msgspec
 import numpy as np
-import orjson
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -199,21 +199,13 @@ class LeRobotMetaReduceSink(BaseSink):
                 use_dictionary=True,
             )
 
-        with self.output.open("meta/stats.json", mode="wt", encoding="utf-8") as out:
-            out.write(
-                orjson.dumps(
-                    stats_file.to_json_dict(),
-                    option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
-                ).decode("utf-8")
-            )
-
-        with self.output.open("meta/info.json", mode="wt", encoding="utf-8") as out:
-            out.write(
-                orjson.dumps(
-                    info.to_json_dict(),
-                    option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
-                ).decode("utf-8")
-            )
+        for path, metadata in (
+            ("meta/stats.json", stats_file.to_json_dict()),
+            ("meta/info.json", info.to_json_dict()),
+        ):
+            encoded = msgspec.json.encode(metadata, order="sorted")
+            with self.output.open(path, mode="wb") as out:
+                out.write(msgspec.json.format(encoded, indent=2))
 
         # clean up metadata chunks + failed shards
         for rel_path in listed_paths:
@@ -246,8 +238,13 @@ class LeRobotMetaReduceSink(BaseSink):
             return pq.read_table(src)
 
     def _read_info_json(self, rel_path: str) -> LeRobotInfo:
-        with self.output.open(rel_path, mode="rt", encoding="utf-8") as src:
-            item = orjson.loads(src.read())
+        with self.output.open(rel_path, mode="rb") as src:
+            try:
+                item = msgspec.json.decode(src.read())
+            except msgspec.DecodeError as exc:
+                raise ValueError(
+                    "LeRobot reduce encountered invalid stage-1 info"
+                ) from exc
         if not isinstance(item, Mapping):
             raise ValueError("LeRobot reduce encountered invalid stage-1 info")
         return LeRobotInfo.from_json_dict(item)
