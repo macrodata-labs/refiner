@@ -1,5 +1,5 @@
-import orjson
 import pytest
+from msgspec.json import encode
 
 from refiner.pipeline import read_json, read_jsonl
 from refiner.pipeline.data import datatype
@@ -20,9 +20,7 @@ def test_json_lines_bytes_lazy_reads_all_objects(tmp_path):
     # Make file large enough to exceed the min shard size clamp (16MiB) so we get >1 shard.
     n = 5000
     payload = "x" * 4096
-    p.write_bytes(
-        b"".join(orjson.dumps({"id": i, "x": payload}) + b"\n" for i in range(n))
-    )
+    p.write_bytes(b"".join(encode({"id": i, "x": payload}) + b"\n" for i in range(n)))
 
     r = JsonReader(str(p), target_shard_bytes=16 * 1024 * 1024, lines=True)
     shards = r.list_shards()
@@ -41,7 +39,7 @@ def test_json_lines_bytes_lazy_reads_all_objects(tmp_path):
 
 def test_json_lines_reader_applies_dtypes(tmp_path):
     p = tmp_path / "data.jsonl"
-    p.write_bytes(orjson.dumps({"video": "clip.mp4"}) + b"\n")
+    p.write_bytes(encode({"video": "clip.mp4"}) + b"\n")
 
     reader = JsonReader(str(p), dtypes={"video": datatype.video_path()}, lines=True)
     unit = next(iter(reader.read_shard(reader.list_shards()[0])))
@@ -52,7 +50,7 @@ def test_json_lines_reader_applies_dtypes(tmp_path):
 
 def test_json_reader_schema_exposes_dtype_overrides(tmp_path):
     p = tmp_path / "data.jsonl"
-    p.write_bytes(orjson.dumps({"video": "clip.mp4"}) + b"\n")
+    p.write_bytes(encode({"video": "clip.mp4"}) + b"\n")
 
     reader = JsonReader(str(p), dtypes={"video": datatype.video_path()}, lines=True)
 
@@ -62,7 +60,7 @@ def test_json_reader_schema_exposes_dtype_overrides(tmp_path):
 
 def test_json_reader_describe_includes_lines_flag(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps({"x": 1}))
+    p.write_bytes(encode({"x": 1}))
 
     assert JsonReader(str(p), lines=False).describe()["lines"] is False
     assert JsonReader(str(p), lines=True).describe()["lines"] is True
@@ -70,7 +68,7 @@ def test_json_reader_describe_includes_lines_flag(tmp_path):
 
 def test_read_json_defaults_to_whole_json_file(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps({"x": 1}))
+    p.write_bytes(encode({"x": 1}))
 
     assert read_json(str(p)).take(1)[0]["x"] == 1
 
@@ -86,14 +84,14 @@ def test_read_json_default_handles_pretty_printed_multiline_file(tmp_path):
 
 def test_read_jsonl_alias_reads_json_lines(tmp_path):
     p = tmp_path / "data.jsonl"
-    p.write_bytes(orjson.dumps({"x": 1}) + b"\n")
+    p.write_bytes(encode({"x": 1}) + b"\n")
 
     assert read_jsonl(str(p)).take(1)[0]["x"] == 1
 
 
 def test_read_jsonl_alias_forwards_reader_options(tmp_path):
     p = tmp_path / "data.jsonl"
-    p.write_bytes(orjson.dumps({"video": "clip.mp4"}) + b"\n")
+    p.write_bytes(encode({"video": "clip.mp4"}) + b"\n")
 
     row = read_jsonl(
         str(p),
@@ -106,7 +104,7 @@ def test_read_jsonl_alias_forwards_reader_options(tmp_path):
 
 def test_read_json_file_object_emits_one_row_with_keys(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps({"x": 1, "name": "demo"}))
+    p.write_bytes(encode({"x": 1, "name": "demo"}))
 
     row = read_json(str(p)).take(1)[0].to_dict()
 
@@ -115,7 +113,7 @@ def test_read_json_file_object_emits_one_row_with_keys(tmp_path):
 
 def test_read_json_file_array_of_objects_emits_rows(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps([{"x": 1}, {"x": 2}]))
+    p.write_bytes(encode([{"x": 1}, {"x": 2}]))
 
     rows = [row.to_dict() for row in read_json(str(p)).take(2)]
 
@@ -125,9 +123,26 @@ def test_read_json_file_array_of_objects_emits_rows(tmp_path):
     ]
 
 
+def test_read_json_file_array_preserves_utf8(tmp_path):
+    p = tmp_path / "data.json"
+    p.write_bytes('[{"name":"café", "values":[1,2]}]'.encode("utf-8"))
+
+    row = read_json(str(p), file_path_column=None).take(1)[0]
+
+    assert row.to_dict() == {"name": "café", "values": [1, 2]}
+
+
+def test_read_json_file_rejects_non_finite_numbers(tmp_path):
+    p = tmp_path / "data.json"
+    p.write_bytes(b'[{"value": NaN}]')
+
+    with pytest.raises(ValueError):
+        read_json(str(p)).take(1)
+
+
 def test_read_json_file_rejects_primitive_array(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps([1, 2, 3]))
+    p.write_bytes(encode([1, 2, 3]))
 
     with pytest.raises(ValueError, match="object or an array of objects"):
         read_json(str(p)).take(1)
@@ -135,7 +150,7 @@ def test_read_json_file_rejects_primitive_array(tmp_path):
 
 def test_read_json_file_rejects_primitive(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps(1))
+    p.write_bytes(encode(1))
 
     with pytest.raises(ValueError, match="object or an array of objects"):
         read_json(str(p)).take(1)
@@ -143,7 +158,7 @@ def test_read_json_file_rejects_primitive(tmp_path):
 
 def test_read_json_file_preserves_existing_file_path_column(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps({"x": 1, "file_path": "inside.json"}))
+    p.write_bytes(encode({"x": 1, "file_path": "inside.json"}))
 
     row = read_json(str(p)).take(1)[0].to_dict()
 
@@ -152,7 +167,7 @@ def test_read_json_file_preserves_existing_file_path_column(tmp_path):
 
 def test_read_json_file_can_disable_file_path_column(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps({"x": 1}))
+    p.write_bytes(encode({"x": 1}))
 
     row = read_json(str(p), file_path_column=None).take(1)[0].to_dict()
 
@@ -161,7 +176,7 @@ def test_read_json_file_can_disable_file_path_column(tmp_path):
 
 def test_read_json_empty_object_emits_no_rows(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps({}))
+    p.write_bytes(encode({}))
 
     rows = read_json(str(p), file_path_column=None).take(2)
 
@@ -170,7 +185,7 @@ def test_read_json_empty_object_emits_no_rows(tmp_path):
 
 def test_read_json_empty_object_with_file_path_emits_no_rows(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps({}))
+    p.write_bytes(encode({}))
 
     rows = read_json(str(p)).take(2)
 
@@ -179,7 +194,7 @@ def test_read_json_empty_object_with_file_path_emits_no_rows(tmp_path):
 
 def test_read_json_file_applies_dtypes(tmp_path):
     p = tmp_path / "data.json"
-    p.write_bytes(orjson.dumps({"video": "clip.mp4"}))
+    p.write_bytes(encode({"video": "clip.mp4"}))
 
     reader = JsonReader(str(p), dtypes={"video": datatype.video_path()})
     unit = next(iter(reader.read_shard(reader.list_shards()[0])))
